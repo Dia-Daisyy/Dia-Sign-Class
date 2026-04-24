@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Dia's Sign Class</title>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+
+<style>
+:root {
+--primary: #ffb7c5;
+--slime: #84cc16;
+--bg: #fffcf9;
+--panel: #ffffff;
+}
+
+body {
+margin: 0;
+font-family: 'Comic Sans MS', cursive;
+background: var(--bg);
+display: flex;
+height: 100vh;
+overflow: hidden;
+}
+
+#main-panel {
+flex: 2;
+position: relative;
+background: #222;
+display: flex;
+align-items: center;
+justify-content: center;
+border-radius: 40px;
+margin: 15px;
+overflow: hidden;
+}
+
+video { display: none; }
+
+#output-canvas {
+width: 100%;
+height: 100%;
+object-fit: cover;
+transform: scaleX(-1);
+}
+
+#side-panel {
+flex: 0.8;
+background: var(--panel);
+background-image: radial-gradient(#ffe4e1 1px, transparent 1px);
+background-size: 25px 25px;
+padding: 30px;
+display: flex;
+flex-direction: column;
+gap: 20px;
+justify-content: center;
+}
+
+.instruction-card {
+background: white;
+border: 4px solid var(--primary);
+padding: 20px;
+border-radius: 25px;
+text-align: center;
+box-shadow: 0 8px 0 var(--primary);
+}
+
+.btn-check {
+background: var(--primary);
+border: none;
+padding: 20px;
+color: white;
+font-size: 20px;
+font-weight: bold;
+border-radius: 50px;
+cursor: pointer;
+}
+
+#feedback {
+position: absolute;
+inset: 0;
+display: none;
+align-items: center;
+justify-content: center;
+font-size: 90px;
+z-index: 10;
+pointer-events: none;
+}
+</style>
+</head>
+
+<body>
+
+<div id="main-panel">
+<video id="input-video"></video>
+<canvas id="output-canvas"></canvas>
+<div id="feedback"></div>
+</div>
+
+<div id="side-panel">
+<h1 style="color:var(--primary); text-align:center;">✨ Dia's Sign Class</h1>
+
+<div class="instruction-card">
+<h3 id="task-title">Goal</h3>
+<p id="task-desc">Loading...</p>
+</div>
+
+<button class="btn-check" onclick="checkSign()">CHECK SIGN ✋</button>
+
+<div style="text-align:center;">
+✋ ✊ ✌️ 👍 🤘
+</div>
+</div>
+
+<script>
+const videoElement = document.getElementById("input-video");
+const canvasElement = document.getElementById("output-canvas");
+const ctx = canvasElement.getContext("2d");
+
+const feedback = document.getElementById("feedback");
+
+let last = null;
+
+/* ---------------- AUDIO ---------------- */
+const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+
+function beep(type){
+const osc = audioCtx.createOscillator();
+const gain = audioCtx.createGain();
+
+osc.connect(gain);
+gain.connect(audioCtx.destination);
+
+if(type==="success"){
+osc.type="triangle";
+osc.frequency.setValueAtTime(600,audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(1200,audioCtx.currentTime+0.15);
+}else{
+osc.type="sine";
+osc.frequency.setValueAtTime(200,audioCtx.currentTime);
+osc.frequency.exponentialRampToValueAtTime(80,audioCtx.currentTime+0.3);
+}
+
+gain.gain.setValueAtTime(0.3,audioCtx.currentTime);
+gain.gain.exponentialRampToValueAtTime(0.01,audioCtx.currentTime+0.3);
+
+osc.start();
+osc.stop(audioCtx.currentTime+0.3);
+}
+
+/* ---------------- LEVELS ---------------- */
+const goals=[
+{ id:"palm", title:"Open Palm ✋", desc:"Wave hi!" },
+{ id:"fist", title:"Fist ✊", desc:"Strong hand!" },
+{ id:"peace", title:"Peace ✌️", desc:"Two fingers!" },
+{ id:"thumb", title:"Thumbs Up 👍", desc:"Good job!" },
+{ id:"rock", title:"Rock 🤘", desc:"Party time!" }
+];
+
+let current=0;
+
+function updateGoal(){
+document.getElementById("task-title").innerText=goals[current].title;
+document.getElementById("task-desc").innerText=goals[current].desc;
+}
+updateGoal();
+
+/* ---------------- HAND TRACKING ---------------- */
+const hands=new Hands({
+locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+});
+
+hands.setOptions({
+maxNumHands:1,
+modelComplexity:1,
+minDetectionConfidence:0.7,
+minTrackingConfidence:0.7
+});
+
+hands.onResults(results=>{
+ctx.clearRect(0,0,canvasElement.width,canvasElement.height);
+ctx.drawImage(results.image,0,0,canvasElement.width,canvasElement.height);
+
+if(results.multiHandLandmarks?.length){
+const landmarks=results.multiHandLandmarks[0];
+last=landmarks;
+
+/* ✅ RESTORED: lines + dots */
+drawConnectors(ctx,landmarks,HAND_CONNECTIONS,{color:"#ffb7c5",lineWidth:4});
+drawLandmarks(ctx,landmarks,{color:"#ffffff",radius:4});
+}else{
+last=null;
+}
+});
+
+const camera=new Camera(videoElement,{
+onFrame:async()=>{
+await hands.send({image:videoElement});
+},
+width:1280,
+height:720,
+facingMode:"user"
+});
+
+camera.start();
+
+/* ---------------- DETECTION ---------------- */
+function up(tip,pip){
+return last[tip].y<last[pip].y;
+}
+
+function detect(){
+if(!last)return"none";
+
+const i=up(8,6),m=up(12,10),r=up(16,14),p=up(20,18);
+const t=last[4].x>last[3].x;
+
+if(i&&m&&r&&p)return"palm";
+if(!i&&!m&&!r&&!p)return"fist";
+if(i&&m&&!r&&!p)return"peace";
+if(t&&!i&&!m)return"thumb";
+if(i&&p&&!m&&!r)return"rock";
+
+return"unknown";
+}
+
+/* ---------------- BUTTON ---------------- */
+function checkSign(){
+if(!last)return;
+
+const detected=detect();
+const goal=goals[current].id;
+
+if(detected===goal){
+show("🌈 NICE!");
+beep("success");
+confetti({particleCount:100,spread:70,origin:{y:0.6}});
+
+setTimeout(()=>{
+current=(current+1)%goals.length;
+updateGoal();
+},1200);
+
+}else{
+show("BOOO! 😔");  // ✅ CHANGED HERE
+beep("fail");
+}
+}
+
+/* ---------------- UI ---------------- */
+function show(text){
+feedback.innerText=text;
+feedback.style.display="flex";
+setTimeout(()=>feedback.style.display="none",900);
+}
+
+/* ---------------- RESIZE ---------------- */
+function resize(){
+canvasElement.width=canvasElement.clientWidth;
+canvasElement.height=canvasElement.clientHeight;
+}
+window.addEventListener("resize",resize);
+resize();
+</script>
+
+</body>
+</html>
